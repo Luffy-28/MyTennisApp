@@ -11,7 +11,7 @@ module.exports = {
         accent: "#AB8BFF", // Example accent color
         light: {
           100: '#D6C6FF',
-          200: 'A8B5DB',
+          200: '#A8B5DB',
           300: '#79CA4AB'
         }
       },

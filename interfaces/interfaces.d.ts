@@ -75,3 +75,11 @@ interface TrendingCardProps {
   movie: TrendingMovie;
   index: number;
 }
+interface Bookmark {
+  $id: string;
+  userId: string;
+  movieId: string;
+  title: string;
+  poster_url: string;
+}
+
