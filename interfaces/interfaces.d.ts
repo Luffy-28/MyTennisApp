@@ -78,8 +78,17 @@ interface TrendingCardProps {
 interface Bookmark {
   $id: string;
   userId: string;
-  movieId: string;
-  title: string;
-  poster_url: string;
+  movieId: number;
+  movieTittle: string;
+  posterPath: string;    // ✅ New
 }
 
+interface Review {
+  $id: string;
+  movieId: number;
+  username: string;
+  userImage?: string;
+  timestamp: string; // Appwrite will use $createdAt, but we'll map it
+  rating: number;
+  text: string;
+}

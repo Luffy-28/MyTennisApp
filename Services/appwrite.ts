@@ -1,21 +1,30 @@
-// track searches by user
-import search from '@/app/(tabs)/search';
-import { Client, Databases, Query, ID, Account, Models, } from 'react-native-appwrite';
+import { Client, Databases, Query, ID, Account, Models,Storage } from 'react-native-appwrite';
 
-const DATABASE_ID = process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!;
+export const DATABASE_ID = process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!;
 const COLLECTION_ID = process.env.EXPO_PUBLIC_APPWRITE_COLLECTION_ID!;
 const BookMark_Id = process.env.EXPO_PUBLIC_APPWRITE_BOOKMARK_COLLECTION_ID!;
-
+const REVIEW_COLLECTION_ID = process.env.EXPO_PUBLIC_APPWRITE_REVIEW_COLLECTION_ID!;
 
 const client = new Client()
-    .setEndpoint('https://syd.cloud.appwrite.io/v1')
-    .setProject(process.env.EXPO_PUBLIC_APPWRITE_PROJECT_ID!)
+  .setEndpoint('https://syd.cloud.appwrite.io/v1')
+  .setProject(process.env.EXPO_PUBLIC_APPWRITE_PROJECT_ID!);
 
+export const storage = new Storage(client);
 const database = new Databases(client);
-
 const account = new Account(client);
 
 export type User = Models.User<Models.Preferences>;
+
+export interface Review {
+  $id: string;
+  movieId: number;
+  username: string;
+  userImage?: string;
+  timestamp: string; // Mapped from $createdAt
+  rating: number;
+  text: string;
+}
+
 
 export const updateSearchCount = async (query: string, movie: Movie) => {
 
@@ -75,60 +84,108 @@ export const getTrendingMovies = async(): Promise<TrendingMovie[] | undefined> =
         console.log(error)
     }  
 }
-export const addBookmark = async (userId: string, movie: Movie) => {
-  try {
-    // OPTIONAL: check if bookmark already exists
-    const existing = await database.listDocuments(DATABASE_ID, BookMark_Id, [
-      Query.equal('userId', userId),
-      Query.equal('movieId', movie.id),
-    ]);
-
-    if (existing.documents.length > 0) {
-      console.log('✅ Already bookmarked!');
-      return;
-    }
-
-    // ✅ create new bookmark
-    await database.createDocument(DATABASE_ID, BookMark_Id, ID.unique(), {
-      userId: userId,
-      movieId: movie.id,
-      title: movie.title,
-      poster_url: `https://image.tmdb.org/t/p/w500${movie.poster_path}`,
-    });
-
-    console.log('✅ Bookmark added!');
-  } catch (err) {
-    console.error('❌ Error adding bookmark:', err);
-  }
+export interface Bookmark extends Models.Document {
+  userId: string;
+  movieId: number;
+  movieTittle: string;
+  posterPath: string;
 }
-export const getBookmarks = async (userId: string): Promise<Bookmark[] | undefined> => {
+
+export const addBookmark = async (
+  userId: string,
+  movieId: number,
+  movieTittle: string,
+  posterPath: string, 
+) => {
+  try {
+    const result = await database.createDocument<Bookmark>(
+      DATABASE_ID,
+       BookMark_Id,
+      ID.unique(),
+      { userId, movieId, movieTittle, posterPath }
+    );
+    return result;
+  } catch (error) {
+    console.error('Add bookmark error:', error);
+    return null;
+  }
+};
+
+
+export const getBookmarks = async (userId: string): Promise<Bookmark[]> => {
   try {
     const result = await database.listDocuments(DATABASE_ID, BookMark_Id, [
-      Query.equal('userId', userId),
-      Query.orderDesc('$createdAt'), // newest first
+      Query.equal('userId', [userId]),
+      Query.orderDesc('$createdAt'),
     ]);
-    return result.documents as unknown as Bookmark[];
+
+    return result.documents.map((doc) => ({
+      $id: doc.$id,
+      userId: doc.userId,
+      movieId: doc.movieId,
+      movieTittle: doc.movieTittle,
+      posterPath: doc.posterPath,
+    })) as Bookmark[];
   } catch (err) {
-    console.error('❌ Error fetching bookmarks:', err);
+    console.error('Error fetching bookmarks:', err);
+    throw err;
   }
-}
+};
+
+
 export const deleteBookmark = async (bookmarkId: string) => {
   try {
-    await database.deleteDocument(DATABASE_ID, BookMark_Id, bookmarkId);
-    console.log('✅ Bookmark removed');
-  } catch (err) {
-    console.error('Error deleting bookmark:', err);
+    await database.deleteDocument(DATABASE_ID,  BookMark_Id, bookmarkId);
+  } catch (error) {
+    console.error('Delete bookmark error:', error);
   }
-}
-// Authentication functions
+};
+export const addReview = async (movieId: number, rating: number, text: string, user: User) => {
+  try {
+    const currentUser = await account.get(); // Verify session
+    if (!currentUser) {
+      throw new Error('No active user session');
+    }
+    const review = await database.createDocument(DATABASE_ID, REVIEW_COLLECTION_ID, ID.unique(), {
+      movieId,
+      username: user.name || user.email.split('@')[0],
+      userImage: 'https://randomuser.me/api/portraits/lego/3.jpg',
+      timestamp: new Date().toISOString(),
+      rating,
+      text,
+    });
+    console.log('✅ Review added!');
+    return review as unknown as Review;
+  } catch (err) {
+    console.error('❌ Error adding review:', err);
+    throw err;
+  }
+};
+
+export const getReviews = async (movieId: number): Promise<Review[] | undefined> => {
+  try {
+    const result = await database.listDocuments(DATABASE_ID, REVIEW_COLLECTION_ID, [
+      Query.equal('movieId', movieId),
+      Query.orderDesc('$createdAt'),
+    ]);
+    return result.documents.map((doc) => ({
+      $id: doc.$id,
+      movieId: doc.movieId,
+      username: doc.username,
+      userImage: doc.userImage,
+      timestamp: doc.$createdAt,
+      rating: doc.rating,
+      text: doc.text,
+    })) as Review[];
+  } catch (err) {
+    console.error('❌ Error fetching reviews:', err);
+  }
+};
+
 export const signup = async (email: string, password: string, name: string) => {
   try {
-    // Create a new user
     await account.create(ID.unique(), email, password, name);
-
-    // Immediately create a session for them
     await account.createEmailPasswordSession(email, password);
-
     const user = await account.get();
     console.log('Signup success:', user);
     return user;
@@ -138,20 +195,14 @@ export const signup = async (email: string, password: string, name: string) => {
   }
 };
 
-
 export const login = async (email: string, password: string) => {
   try {
-    // Check if there's an active session and log out if present
     const currentUser = await getCurrentUser();
     if (currentUser) {
-      await logout(); // Log out the current session
+      await logout();
       console.log('Cleared existing session');
     }
-
-    // Create a new session with email & password
     await account.createEmailPasswordSession(email, password);
-
-    // Fetch current logged-in user
     const user = await account.get();
     console.log('Login success:', user);
     return user;
@@ -160,7 +211,6 @@ export const login = async (email: string, password: string) => {
     throw err;
   }
 };
-
 
 export const getCurrentUser = async () => {
   try {
@@ -172,18 +222,15 @@ export const getCurrentUser = async () => {
 
 export const logout = async () => {
   try {
-    // Check if there's an active session
     const currentUser = await getCurrentUser();
     if (!currentUser) {
       console.log('No active session to log out from');
-      return; // Exit early if no session exists
+      return;
     }
-
-    // Delete the current session
     await account.deleteSession('current');
-    console.log(' Logged out');
+    console.log('Logged out');
   } catch (err: any) {
     console.error('Logout error:', err.message || err);
-    throw err; // Rethrow error to handle in UI
+    throw err;
   }
 };

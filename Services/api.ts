@@ -43,3 +43,17 @@ try {
 }
 
 }
+export const fetchBMovieDetails = async (movieId: number) => {
+  try {
+    const res = await fetch(`https://api.themoviedb.org/3/movie/${movieId}?api_key=${TMDB_Config.API_KEY}`);
+    const data = await res.json();
+    return {
+        title: data.title,
+      releaseDate: data.release_date,
+      voteAverage: data.vote_average,
+    };
+  } catch (err) {
+    console.error('❌ TMDB fetch error:', err);
+    return { releaseDate: 'N/A', voteAverage: 0 };
+  }
+};
