@@ -68,7 +68,7 @@ export default function Index() {
           <>
           <FlatList className="mb-4 mt-3"
           horizontal
-          showsHorizontalScrollIndicator = {false}
+          showsHorizontalScrollIndicator = {true}
           ItemSeparatorComponent={() => <View
             className="w-4"/>}
             data ={trendingMOvies}

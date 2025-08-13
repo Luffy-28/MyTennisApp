@@ -1,144 +1,157 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from "react";
 import {
-  View,
-  Text,
+  ActivityIndicator,
   FlatList,
   Image,
+  Text,
   TouchableOpacity,
-  ActivityIndicator,
+  View,
   Alert,
-} from 'react-native';
-import { router } from 'expo-router';
-import {
-  Bookmark,
-  deleteBookmark,
-  getBookmarks,
-  getCurrentUser,
-} from '@/Services/appwrite';
-import { fetchBMovieDetails } from '@/Services/api';
-import { images } from '@/constants/images';
+} from "react-native";
+import { icons } from "@/constants/icons";
+import { images } from "@/constants/images";
+import { getCurrentUser, getBookmarks, deleteBookmark } from "@/Services/appwrite";
+import { fetchMoviesDetials } from "@/Services/api";
+import { useRouter } from "expo-router";
 
-type EnrichedBookmark = Bookmark & {
-  releaseDate?: string;
-  voteAverage?: number;
-};
+interface Bookmark {
+  $id: string;
+  userId: string;
+  movieId: number;
+  movieTittle: string;
+  posterPath: string;
+}
+
+interface MovieDetails {
+  id: number;
+  title: string;
+  overview: string | null;
+  poster_path: string | null;
+  release_date: string;
+  vote_average: number;
+}
 
 export default function Saved() {
-  const [bookmarks, setBookmarks] = useState<EnrichedBookmark[]>([]);
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [userId, setUserId] = useState<string | null>(null);
+  const [movies, setMovies] = useState<(MovieDetails & { bookmarkId: string })[]>([]);
+  const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    const fetchUserAndBookmarks = async () => {
+    const loadData = async () => {
       try {
+        setLoading(true);
         const user = await getCurrentUser();
-        if (!user) {
-          console.warn('⚠️ No user logged in');
-          setLoading(false);
-          return;
-        }
+        if (!user) throw new Error("No active session");
 
-        setUserId(user.$id);
-        const rawBookmarks = await getBookmarks(user.$id);
-
-        const enriched = await Promise.all(
-          rawBookmarks.map(async (b) => {
-            const details = await fetchBMovieDetails(parseInt(b.movieId.toString()));
-            return {
-              ...b,
-              title: details.title,
-              releaseDate: details.releaseDate,
-              voteAverage: details.voteAverage,
-            };
+        const bms = await getBookmarks(user.$id);
+        const details = await Promise.all(
+          bms.map(async (bm) => {
+            const movie = await fetchMoviesDetials(String(bm.movieId));
+            return { ...movie, bookmarkId: bm.$id };
           })
         );
 
-        setBookmarks(enriched);
-      } catch (error) {
-        console.error('❌ Failed to load bookmarks:', error);
-        Alert.alert('Error', 'Failed to load bookmarks.');
+        setMovies(details);
+      } catch (err) {
+        console.error("❌ Error loading bookmarks:", err);
       } finally {
         setLoading(false);
       }
     };
 
-    fetchUserAndBookmarks();
+    loadData();
   }, []);
 
-  const handleDelete = async (id: string) => {
-    try {
-      await deleteBookmark(id);
-      setBookmarks((prev) => prev.filter((b) => b.$id !== id));
-    } catch (err) {
-      Alert.alert('Error', 'Failed to delete bookmark');
-    }
+  const handleDeleteBookmark = (bookmarkId: string) => {
+    Alert.alert("Remove Bookmark?", "This will remove the movie from your saved list.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Remove",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            setDeletingIds((prev) => ({ ...prev, [bookmarkId]: true }));
+            await deleteBookmark(bookmarkId);
+            setMovies((prev) => prev.filter((m) => m.bookmarkId !== bookmarkId));
+          } catch (err) {
+            Alert.alert("Error", "Failed to remove bookmark.");
+          } finally {
+            setDeletingIds((prev) => ({ ...prev, [bookmarkId]: false }));
+          }
+        },
+      },
+    ]);
   };
-
-  const renderItem = ({ item }: { item: EnrichedBookmark }) => (
-    <TouchableOpacity
-      className="bg-white rounded-xl shadow-lg mb-6 mx-1 overflow-hidden w-[32%]"
-      onPress={() => router.push(`/movies/${item.movieId}`)}
-    >
-      <Image
-        source={{ uri: item.posterPath }}
-        className="w-full h-40 rounded-t-xl"
-        resizeMode="cover"
-      />
-      <View className="p-2">
-        <Text className="text-sm font-bold text-gray-900" numberOfLines={1}>
-          {item.title}
-        </Text>
-
-        <View className="flex-row items-center justify-between mt-1">
-          <View className="flex-row items-center gap-x-1">
-            <Image source={require('@/assets/icons/star.png')} className="w-4 h-4" />
-            <Text className="text-sm text-yellow-500 font-bold">
-              {item.voteAverage ? (item.voteAverage / 2).toFixed(1) : 'N/A'}
-            </Text>
-          </View>
-          <Text className="text-xs text-gray-500 font-semibold">
-            {item.releaseDate ? item.releaseDate.split('-')[0] : 'N/A'}
-          </Text>
-        </View>
-
-        <TouchableOpacity
-          onPress={() => handleDelete(item.$id)}
-          className="mt-2 bg-red-500 px-3 py-1 rounded"
-        >
-          <Text className="text-white font-semibold text-center">Remove</Text>
-        </TouchableOpacity>
-      </View>
-    </TouchableOpacity>
-  );
-
-  if (loading) {
-    return (
-      <View className="flex-1 items-center justify-center bg-gray-50">
-        <ActivityIndicator size="large" color="#3b82f6" />
-        <Text className="text-gray-500 mt-3">Loading bookmarks...</Text>
-      </View>
-    );
-  }
 
   return (
     <View className="flex-1 bg-primary">
-      <Image source={images.bg} className="absolute w-full z-0"/>
-      <Text className="text-2xl font-bold mb-4 text-gray-800">⭐ Your Bookmarks</Text>
+      <Image source={images.bg} className="absolute w-full z-0" />
 
-      {bookmarks.length === 0 ? (
-        <Text className="text-gray-500 text-center mt-10">
-          You haven’t bookmarked any movies yet.
-        </Text>
-      ) : (
-        <FlatList
-          data={bookmarks}
-          keyExtractor={(item) => item.$id}
-          renderItem={renderItem}
-          numColumns={3}
-          columnWrapperStyle={{ justifyContent: 'space-between' }}
-          contentContainerStyle={{ paddingBottom: 20 }}
-        />
-      )}
+      <FlatList
+        data={movies}
+        keyExtractor={(item) => item.bookmarkId}
+        contentContainerStyle={{ padding: 20, paddingTop: 80 }}
+        ListHeaderComponent={() => (
+          <View>
+            {/* App Logo */}
+            <Image source={icons.logo} className="w-12 h-10 mb-3 mx-auto" />
+            {/* Header Below Logo */}
+            <>
+              <Text className="text-white text-lg pt-2 px-2 py-2 pb-2 mt-3 font-bold text-center mb-1">
+                Your Saved Movies
+              </Text>
+            </>
+          </View>
+        )}
+        ListEmptyComponent={() =>
+          loading ? (
+            <ActivityIndicator size="large" color="#fff" style={{ marginTop: 50 }} />
+          ) : (
+            <Text className="text-white text-center mt-10">
+              You haven’t saved any movies yet.
+            </Text>
+          )
+        }
+        renderItem={({ item }) => (
+          <TouchableOpacity
+            onPress={() => router.push(`/movies/${item.id}`)}
+            className="flex-row bg-black/40 rounded-2xl mb-4 p-4 border border-white/10"
+          >
+            <Image
+              source={{
+                uri: item.poster_path
+                  ? `https://image.tmdb.org/t/p/w500${item.poster_path}`
+                  : "https://via.placeholder.com/100x150",
+              }}
+              className="w-20 h-28 rounded-lg"
+            />
+            <View className="flex-1 ml-4 justify-between">
+              <View>
+                <Text className="text-white font-bold text-lg">{item.title}</Text>
+                <Text className="text-white/70 text-xs">
+                  {item.release_date ? item.release_date.split("-")[0] : "N/A"} • ⭐{" "}
+                  {item.vote_average.toFixed(1)}
+                </Text>
+                <Text className="text-white/80 mt-1 text-sm" numberOfLines={3}>
+                  {item.overview || "No description available."}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => handleDeleteBookmark(item.bookmarkId)}
+                disabled={!!deletingIds[item.bookmarkId]}
+                className="bg-red-500 rounded-xl px-3 py-1 self-start mt-2"
+              >
+                {deletingIds[item.bookmarkId] ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text className="text-white text-sm font-semibold">Remove</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        )}
+      />
     </View>
   );
 }

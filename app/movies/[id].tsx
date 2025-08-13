@@ -11,6 +11,7 @@ import {
   getReviews,
   addBookmark,
   getBookmarks,
+  deleteBookmark,
   Review,
   Bookmark,
 } from '@/Services/appwrite';
@@ -60,6 +61,7 @@ const MovieDetails = () => {
   const [user, setUser] = useState<Models.User<Models.Preferences> | null>(null);
   const [isBookmarked, setIsBookmarked] = useState(false);
 
+  // Fetch current user
   useEffect(() => {
     const fetchUser = async () => {
       const currentUser = await getCurrentUser();
@@ -68,6 +70,7 @@ const MovieDetails = () => {
     fetchUser();
   }, []);
 
+  // Fetch reviews
   useEffect(() => {
     const fetchReviews = async () => {
       if (movieId) {
@@ -78,6 +81,7 @@ const MovieDetails = () => {
     fetchReviews();
   }, [movieId]);
 
+  // Check if movie is already bookmarked
   useEffect(() => {
     const checkBookmark = async () => {
       if (user && movieId) {
@@ -89,6 +93,7 @@ const MovieDetails = () => {
     checkBookmark();
   }, [user, movieId]);
 
+  // Post a new review
   const handlePostReview = async (rating: number, text: string) => {
     if (!user || !movieId || rating === 0 || !text.trim()) {
       Alert.alert('Error', 'Please log in to submit a review.');
@@ -103,6 +108,7 @@ const MovieDetails = () => {
     }
   };
 
+  // Toggle bookmark
   const handleBookmark = async () => {
     if (!user || !movie) {
       Alert.alert('Login Required', 'Please log in to bookmark this movie.');
@@ -110,17 +116,28 @@ const MovieDetails = () => {
     }
 
     try {
-      await addBookmark(
-        user.$id,
-        movieId,
-        movie.title,
-        `https://image.tmdb.org/t/p/w500${movie.poster_path}`
-      );
-      setIsBookmarked(true);
-      Alert.alert('Success', 'Movie bookmarked!');
+      const bookmarks = await getBookmarks(user.$id);
+      const existing = bookmarks.find((b: Bookmark) => b.movieId === movieId);
+
+      if (existing) {
+        // Remove bookmark
+        await deleteBookmark(existing.$id);
+        setIsBookmarked(false);
+        Alert.alert('Removed', 'Movie removed from bookmarks.');
+      } else {
+        // Add bookmark
+        await addBookmark(
+          user.$id,
+          movieId,
+          movie.title,
+          `https://image.tmdb.org/t/p/w500${movie.poster_path}`
+        );
+        setIsBookmarked(true);
+        Alert.alert('Success', 'Movie bookmarked!');
+      }
     } catch (error) {
       console.error('Bookmark Error:', error);
-      Alert.alert('Error', 'Could not bookmark this movie.');
+      Alert.alert('Error', 'Could not update bookmark.');
     }
   };
 
@@ -173,7 +190,6 @@ const MovieDetails = () => {
               isBookmarked ? 'bg-gray-500' : 'bg-accent'
             }`}
             onPress={handleBookmark}
-            disabled={isBookmarked}
           >
             <Image source={icons.save} className="w-5 h-5 mr-2" tintColor="#fff" />
             <Text className="text-white font-semibold text-base">
@@ -213,7 +229,7 @@ const MovieDetails = () => {
       {/* Go Back Button */}
       <TouchableOpacity
         className='absolute bottom-5 left-0 right-0 mx-5 bg-accent rounded-lg py-3.5 flex flex-row item-center justify-center z-50'
-        onPress={() => router.push('/(tabs)')}
+        onPress={() => router.back()}
       >
         <Image source={icons.arrow} className='size-5 mr-1 mt-0.5 rotate-180' tintColor={'#fff'} />
         <Text className='text-white font-semibold text-base'>Go back</Text>
