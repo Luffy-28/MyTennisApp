@@ -69,6 +69,14 @@ interface MovieDetails {
   video: boolean;
   vote_average: number;
   vote_count: number;
+  videos?: {
+    results: {
+      key: string;
+      name: string;
+      site: string;
+      type: string;
+    }[];
+  };
 }
 
 interface TrendingCardProps {
@@ -85,7 +93,7 @@ interface Bookmark {
 
 interface Review {
   $id: string;
-  movieId: number;
+  movieId: string;
   username: string;
   userImage?: string;
   timestamp: string; // Appwrite will use $createdAt, but we'll map it

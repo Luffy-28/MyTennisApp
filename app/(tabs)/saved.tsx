@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import { useFocusEffect } from "@react-navigation/native";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -32,36 +33,39 @@ interface MovieDetails {
 }
 
 export default function Saved() {
-  const router = useRouter();
+const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [movies, setMovies] = useState<(MovieDetails & { bookmarkId: string })[]>([]);
   const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        setLoading(true);
-        const user = await getCurrentUser();
-        if (!user) throw new Error("No active session");
+  const loadData = async () => {
+    try {
+      setLoading(true);
+      const user = await getCurrentUser();
+      if (!user) throw new Error("No active session");
 
-        const bms = await getBookmarks(user.$id);
-        const details = await Promise.all(
-          bms.map(async (bm) => {
-            const movie = await fetchMoviesDetials(String(bm.movieId));
-            return { ...movie, bookmarkId: bm.$id };
-          })
-        );
+      const bms = await getBookmarks(user.$id);
+      const details = await Promise.all(
+        bms.map(async (bm) => {
+          const movie = await fetchMoviesDetials(String(bm.movieId));
+          return { ...movie, bookmarkId: bm.$id };
+        })
+      );
 
-        setMovies(details);
-      } catch (err) {
-        console.error("❌ Error loading bookmarks:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
+      setMovies(details);
+    } catch (err) {
+      console.error("Error loading bookmarks:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    loadData();
-  }, []);
+  // Re-fetch bookmarks every time the screen is focused
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [])
+  );
 
   const handleDeleteBookmark = (bookmarkId: string) => {
     Alert.alert("Remove Bookmark?", "This will remove the movie from your saved list.", [
@@ -94,14 +98,10 @@ export default function Saved() {
         contentContainerStyle={{ padding: 20, paddingTop: 80 }}
         ListHeaderComponent={() => (
           <View>
-            {/* App Logo */}
             <Image source={icons.logo} className="w-12 h-10 mb-3 mx-auto" />
-            {/* Header Below Logo */}
-            <>
-              <Text className="text-white text-lg pt-2 px-2 py-2 pb-2 mt-3 font-bold text-center mb-1">
-                Your Saved Movies
-              </Text>
-            </>
+            <Text className="text-white text-lg pt-2 px-2 py-2 mt-3 font-bold text-center mb-1">
+              Your Saved Movies
+            </Text>
           </View>
         )}
         ListEmptyComponent={() =>

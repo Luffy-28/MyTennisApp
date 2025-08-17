@@ -8,14 +8,15 @@ import MovieRating from '../../components/ui/MovieRating';
 import {
   getCurrentUser,
   addReview,
-  getReviews,
   addBookmark,
   getBookmarks,
   deleteBookmark,
   Review,
   Bookmark,
+  useRealtimeReviews,
 } from '@/Services/appwrite';
 import { Models } from 'react-native-appwrite';
+import YoutubePlayer from "react-native-youtube-iframe";
 
 interface MovieInfoProps {
   label: string;
@@ -56,10 +57,13 @@ const ReviewComponent = ({ username, userImage, timestamp, rating, text }: Revie
 const MovieDetails = () => {
   const { id } = useLocalSearchParams();
   const movieId = id ? parseInt(id as string) : 0;
-  const { data: movie, loading } = useFetch(() => fetchMoviesDetials(id as string));
-  const [reviews, setReviews] = useState<Review[]>([]);
+  const { data: movie } = useFetch(() => fetchMoviesDetials(id as string));
+
   const [user, setUser] = useState<Models.User<Models.Preferences> | null>(null);
   const [isBookmarked, setIsBookmarked] = useState(false);
+
+  // Fetch reviews for this specific movie
+  const { data: reviews, loading: reviewsLoading, refetch } = useRealtimeReviews(user?.$id || '', movieId.toString());
 
   // Fetch current user
   useEffect(() => {
@@ -69,17 +73,6 @@ const MovieDetails = () => {
     };
     fetchUser();
   }, []);
-
-  // Fetch reviews
-  useEffect(() => {
-    const fetchReviews = async () => {
-      if (movieId) {
-        const fetchedReviews = await getReviews(movieId);
-        if (fetchedReviews) setReviews(fetchedReviews);
-      }
-    };
-    fetchReviews();
-  }, [movieId]);
 
   // Check if movie is already bookmarked
   useEffect(() => {
@@ -96,12 +89,13 @@ const MovieDetails = () => {
   // Post a new review
   const handlePostReview = async (rating: number, text: string) => {
     if (!user || !movieId || rating === 0 || !text.trim()) {
-      Alert.alert('Error', 'Please log in to submit a review.');
+      Alert.alert('Error', 'Please provide a rating and review text.');
       return;
     }
     try {
-      const newReview = await addReview(movieId, rating, text, user);
-      setReviews([newReview, ...reviews]);
+      await addReview(movieId.toString(), movie?.title || 'Unknown Movie', rating, text, user);
+      refetch();
+      Alert.alert('Success', 'Review posted successfully!');
     } catch (error) {
       console.error('Error posting review:', error);
       Alert.alert('Error', 'Failed to post review. Check your session or permissions.');
@@ -120,12 +114,10 @@ const MovieDetails = () => {
       const existing = bookmarks.find((b: Bookmark) => b.movieId === movieId);
 
       if (existing) {
-        // Remove bookmark
         await deleteBookmark(existing.$id);
         setIsBookmarked(false);
         Alert.alert('Removed', 'Movie removed from bookmarks.');
       } else {
-        // Add bookmark
         await addBookmark(
           user.$id,
           movieId,
@@ -149,6 +141,15 @@ const MovieDetails = () => {
           className='w-full h-[550px]'
           resizeMode='stretch'
         />
+
+        {/* Trailer Section */}
+        {movie?.trailerKey && (
+          <View className="mt-5 px-5">
+            <Text className="text-white font-bold text-lg mb-3">Watch Trailer</Text>
+            <YoutubePlayer height={220} play={false} videoId={movie.trailerKey} />
+          </View>
+        )}
+
         <View className='px-5 mt-5'>
           <Text className='text-white font-bold text-xl'>{movie?.title}</Text>
           <View className='flex-row item-center gap-x-1 mt-2'>
@@ -217,7 +218,9 @@ const MovieDetails = () => {
 
           <View className='mt-5'>
             <Text className='text-white font-bold text-lg mb-3'>User Reviews</Text>
-            {reviews.length > 0 ? (
+            {reviewsLoading ? (
+              <Text className='text-light-200 text-sm'>Loading reviews...</Text>
+            ) : reviews.length > 0 ? (
               reviews.map((review) => <ReviewComponent key={review.$id} {...review} />)
             ) : (
               <Text className='text-light-200 text-sm'>No reviews yet.</Text>

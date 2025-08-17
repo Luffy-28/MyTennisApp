@@ -14,17 +14,17 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { icons } from "@/constants/icons";
 import { images } from "@/constants/images";
-import useFetch from "@/Services/useFetch";
 import {
   account,
-  getUserReviews,
-  updateReview,
-  deleteReview,
+  getCurrentUser,
+  useRealtimeReviews,
   updateUserName,
   updateUserEmail,
   updateUserPassword,
   updateUserProfileImage,
-  getCurrentUser,
+  updateReview,
+  deleteReview,
+  Review,
 } from "@/Services/appwrite";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
@@ -41,10 +41,13 @@ export default function Profile() {
   const [saving, setSaving] = useState(false);
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
+  const [userId, setUserId] = useState<string | null>(null);
 
+  // Fetch all reviews for the user (no movieId filter)
   const { data: reviewsData, loading: reviewsLoading, error: reviewsError } =
-    useFetch(getUserReviews);
-  const [reviews, setReviews] = useState<any[]>([]);
+    useRealtimeReviews(userId || "", "");
+
+  const [reviews, setReviews] = useState<Review[]>([]);
   const [editing, setEditing] = useState<Record<string, string>>({});
   const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
   const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
@@ -54,6 +57,7 @@ export default function Profile() {
       try {
         const user = await getCurrentUser();
         if (user) {
+          setUserId(user.$id);
           setName(user.name || "");
           setEmail(user.email || "");
           if (user.prefs?.photoURL) {
@@ -61,7 +65,7 @@ export default function Profile() {
           }
         }
       } catch (err) {
-        console.error("❌ Failed to load user:", err);
+        console.error("Failed to load user:", err);
       } finally {
         setLoadingUser(false);
       }
@@ -78,8 +82,19 @@ export default function Profile() {
     }
   }, [reviewsData]);
 
+  // Log review fetch errors
+  useEffect(() => {
+    if (reviewsError) {
+      console.error("Reviews error in Profile:", reviewsError);
+      Alert.alert('Error', 'Failed to load reviews: ' + reviewsError.message);
+    }
+  }, [reviewsError]);
+
   const handleUpdateName = async () => {
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      Alert.alert("Error", "Name cannot be empty");
+      return;
+    }
     try {
       setSaving(true);
       await updateUserName(name.trim());
@@ -92,7 +107,10 @@ export default function Profile() {
   };
 
   const handleUpdateEmail = async () => {
-    if (!email.trim() || !emailPassword.trim()) return;
+    if (!email.trim() || !emailPassword.trim()) {
+      Alert.alert("Error", "Email and password cannot be empty");
+      return;
+    }
     try {
       setSaving(true);
       await updateUserEmail(email.trim(), emailPassword.trim());
@@ -106,7 +124,10 @@ export default function Profile() {
   };
 
   const handleUpdatePassword = async () => {
-    if (!newPassword.trim()) return;
+    if (!newPassword.trim()) {
+      Alert.alert("Error", "New password cannot be empty");
+      return;
+    }
     try {
       setSaving(true);
       await updateUserPassword(newPassword.trim(), oldPassword.trim() || undefined);
@@ -142,7 +163,10 @@ export default function Profile() {
 
   const handleUpdateReview = async (id: string) => {
     const newText = editing[id]?.trim() ?? "";
-    if (!newText) return;
+    if (!newText) {
+      Alert.alert("Error", "Review text cannot be empty");
+      return;
+    }
     try {
       setUpdatingIds((prev) => ({ ...prev, [id]: true }));
       setReviews((prev) => prev.map((r) => (r.$id === id ? { ...r, text: newText } : r)));
@@ -214,7 +238,7 @@ export default function Profile() {
         <ScrollView
           className="flex-1 px-5"
           contentContainerStyle={{
-            paddingBottom: insets.bottom + 100, // ⬅️ extra space for tab bar
+            paddingBottom: insets.bottom + 100,
           }}
           showsVerticalScrollIndicator={false}
         >
@@ -319,7 +343,10 @@ export default function Profile() {
             <View className="gap-4">
               {reviews.map((rev) => (
                 <View key={rev.$id} className="bg-black/30 rounded-2xl p-4 border border-white/10">
-                  <Text className="text-white font-semibold mb-2">{rev.username}</Text>
+                  <Text className="text-white font-semibold mb-1">{rev.username}</Text>
+                  <Text className="text-light-200 text-sm mb-3 italic">
+                    {rev.movieTitle || "Unknown Movie"}
+                  </Text>
                   <TextInput
                     multiline
                     placeholder="Write your thoughts…"

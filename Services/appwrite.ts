@@ -1,12 +1,14 @@
 import { Client, Databases, Query, ID, Account, Models, Storage } from 'react-native-appwrite';
 import * as FileSystem from 'expo-file-system';
+import { TMDB_Config } from './api';
+import { useEffect, useState } from 'react';
 
 export const DATABASE_ID = process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!;
 const COLLECTION_ID = process.env.EXPO_PUBLIC_APPWRITE_COLLECTION_ID!;
 const BookMark_Id = process.env.EXPO_PUBLIC_APPWRITE_BOOKMARK_COLLECTION_ID!;
 const REVIEW_COLLECTION_ID = process.env.EXPO_PUBLIC_APPWRITE_REVIEW_COLLECTION_ID!;
 
-const client = new Client()
+export const client = new Client()
   .setEndpoint('https://syd.cloud.appwrite.io/v1')
   .setProject(process.env.EXPO_PUBLIC_APPWRITE_PROJECT_ID!);
 
@@ -19,11 +21,13 @@ export type User = Models.User<Models.Preferences>;
 export interface Review {
   $id: string;
   movieId: number;
+  movieTitle: string; // REQUIRED now
   username: string;
   userImage?: string;
-  timestamp: string; // Mapped from $createdAt
+  timestamp: string; // ISO string or $createdAt
   rating: number;
   text: string;
+  userId: string;
 }
 
 
@@ -32,7 +36,7 @@ export const updateUserName = async (newName: string) => {
   try {
     return await account.updateName(newName);
   } catch (err) {
-    console.error('❌ Error updating name:', err);
+    console.error('Error updating name:', err);
     throw err;
   }
 };
@@ -42,7 +46,7 @@ export const updateUserEmail = async (newEmail: string, password: string) => {
   try {
     return await account.updateEmail(newEmail, password);
   } catch (err) {
-    console.error('❌ Error updating email:', err);
+    console.error('Error updating email:', err);
     throw err;
   }
 };
@@ -52,7 +56,7 @@ export const updateUserPassword = async (newPassword: string, oldPassword?: stri
   try {
     return await account.updatePassword(newPassword, oldPassword);
   } catch (err) {
-    console.error('❌ Error updating password:', err);
+    console.error('Error updating password:', err);
     throw err;
   }
 };
@@ -91,7 +95,7 @@ export const updateUserProfileImage = async (localUri: string) => {
 
     return fileUrl;
   } catch (err) {
-    console.error('❌ Error updating profile image:', err);
+    console.error('Error updating profile image:', err);
     throw err;
   }
 };
@@ -102,54 +106,164 @@ export const updateUserProfileImage = async (localUri: string) => {
 // --------------------
 
 // Get all reviews by logged-in user
-export const getUserReviews = async (): Promise<Review[]> => {
-  try {
-    const currentUser = await account.get();
-    if (!currentUser) throw new Error('No active session');
+export const useRealtimeReviews = (userId: string, movieId: string = "") => {
+  const [data, setData] = useState<Review[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
 
-    const res = await database.listDocuments(
-      DATABASE_ID,
-      REVIEW_COLLECTION_ID,
-      [Query.equal('userId', currentUser.$id)] // ✅ filter by unique userId
+  const fetchReviews = async () => {
+    if (!userId) {
+      console.warn("⚠️ Skipping fetch: No userId provided");
+      setData([]);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const queries = [Query.equal("userId", userId)];
+
+      if (movieId && typeof movieId === "string" && movieId.trim() !== "") {
+        console.log(`Adding movieId filter to query: ${movieId}`);
+        queries.push(Query.equal("movieId", movieId.trim()));
+      } else {
+        console.log("Fetching all reviews for user (no movieId filter)");
+      }
+
+      console.log("Fetching reviews with queries:", queries);
+      const res = await database.listDocuments(
+        DATABASE_ID,
+        REVIEW_COLLECTION_ID,
+        queries
+      );
+
+      console.log(" Fetched reviews from Appwrite:", res.documents);
+
+      const reviewsWithTitles = res.documents.map((doc) => ({
+        $id: doc.$id,
+        movieId: doc.movieId,
+        movieTitle: doc.movieTitle || "Unknown Movie",
+        username: doc.username,
+        userImage: doc.userImage,
+        timestamp: doc.$createdAt,
+        rating: doc.rating,
+        text: doc.text,
+      })) as Review[];
+
+      setData(reviewsWithTitles);
+      setError(null);
+    } catch (err: any) {
+      setError(err);
+      console.error("Error fetching reviews:", err.message, err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!userId) {
+      console.warn("Skipping subscription: No userId provided");
+      setData([]);
+      setLoading(false);
+      return;
+    }
+
+    // Initial fetch
+    fetchReviews();
+
+    // Subscribe to real-time updates
+    const unsubscribe = client.subscribe(
+      `databases.${DATABASE_ID}.collections.${REVIEW_COLLECTION_ID}.documents`,
+      (response: any) => {
+        console.log("Real-time event received:", response);
+        const payload = response.payload;
+        // Only refetch if the event is relevant
+        if (
+          payload.userId === userId &&
+          (!movieId || payload.movieId === movieId) &&
+          (
+            response.events.includes("databases.*.collections.*.documents.*.create") ||
+            response.events.includes("databases.*.collections.*.documents.*.update") ||
+            response.events.includes("databases.*.collections.*.documents.*.delete")
+          )
+        ) {
+          console.log(`Refetching reviews for userId: ${userId}, movieId: ${movieId || "all"}`);
+          fetchReviews();
+        }
+      }
     );
 
-    return res.documents.map((doc) => ({
-      $id: doc.$id,
-      movieId: doc.movieId,
-      username: doc.username,
-      userImage: doc.userImage,
-      timestamp: doc.$createdAt,
-      rating: doc.rating,
-      text: doc.text,
-    })) as Review[];
+    // Cleanup subscription on unmount
+    return () => unsubscribe();
+  }, [userId, movieId]);
+
+  return { data, loading, error, refetch: fetchReviews };
+};
+
+// Add Review
+export const addReview = async (
+  movieId: string,
+  movieTitle: string,
+  rating: number,
+  text: string,
+  user: User
+) => {
+  try {
+    const currentUser = await account.get();
+    if (!currentUser) throw new Error("No active user session");
+
+    const review = await database.createDocument(
+      DATABASE_ID,
+      REVIEW_COLLECTION_ID,
+      ID.unique(),
+      {
+        userId: currentUser.$id,
+        movieId,
+        movieTitle, 
+        username: user.name || user.email.split("@")[0],
+        userImage: user.prefs?.photoURL || "",
+        timestamp: new Date().toISOString(), 
+        rating,
+        text
+      }
+    );
+
+    console.log("Review added:", review);
+    return review as unknown as Review;
   } catch (err) {
-    console.error('❌ Error fetching user reviews:', err);
+    console.error("Error adding review:", err);
     throw err;
   }
 };
 
-// Update a specific review
-export const updateReview = async (reviewId: string, updatedFields: Partial<Review>) => {
+// Update Review
+export const updateReview = async (
+  reviewId: string,
+  updatedFields: Partial<Pick<Review, "rating" | "text" | "movieTitle">>
+) => {
   try {
     return await database.updateDocument(
       DATABASE_ID,
       REVIEW_COLLECTION_ID,
       reviewId,
-      updatedFields
+      {
+        ...updatedFields,
+        timestamp: new Date().toISOString() // Update timestamp on edit
+      }
     );
   } catch (err) {
-    console.error('❌ Error updating review:', err);
+    console.error("Error updating review:", err);
     throw err;
   }
 };
 
-// Delete a specific review
+//  Delete Review
 export const deleteReview = async (reviewId: string) => {
   try {
     await database.deleteDocument(DATABASE_ID, REVIEW_COLLECTION_ID, reviewId);
-    console.log('✅ Review deleted');
+    console.log("Review deleted");
   } catch (err) {
-    console.error('❌ Error deleting review:', err);
+    console.error("Error deleting review:", err);
     throw err;
   }
 };
@@ -267,29 +381,6 @@ export const deleteBookmark = async (bookmarkId: string) => {
     console.error('Delete bookmark error:', error);
   }
 };
-export const addReview = async (movieId: number, rating: number, text: string, user: User) => {
-  try {
-    const currentUser = await account.get();
-    if (!currentUser) {
-      throw new Error('No active user session');
-    }
-    const review = await database.createDocument(DATABASE_ID, REVIEW_COLLECTION_ID, ID.unique(), {
-      userId: currentUser.$id, // ✅ Now exists in schema
-      movieId,
-      username: user.name || user.email.split('@')[0],
-      userImage: 'https://randomuser.me/api/portraits/lego/3.jpg',
-      timestamp: new Date().toISOString(),
-      rating,
-      text,
-    });
-    console.log('✅ Review added!');
-    return review as unknown as Review;
-  } catch (err) {
-    console.error('❌ Error adding review:', err);
-    throw err;
-  }
-};
-
 
 
 export const getReviews = async (movieId: number): Promise<Review[] | undefined> => {
@@ -308,7 +399,7 @@ export const getReviews = async (movieId: number): Promise<Review[] | undefined>
       text: doc.text,
     })) as Review[];
   } catch (err) {
-    console.error('❌ Error fetching reviews:', err);
+    console.error('Error fetching reviews:', err);
   }
 };
 
@@ -342,9 +433,14 @@ export const login = async (email: string, password: string) => {
   }
 };
 
+// Always get user with prefs.photoURL
 export const getCurrentUser = async () => {
   try {
-    return await account.get();
+    const user = await account.get();
+    return {
+      ...user,
+      profileImage: user.prefs?.photoURL || null, 
+    };
   } catch {
     return null;
   }
